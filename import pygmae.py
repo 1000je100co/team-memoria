@@ -1,5 +1,7 @@
 import pygame
 import time
+import math
+import random
 
 pygame.init()
 
@@ -42,7 +44,7 @@ brown_rect_y = SCREEN_HEIGHT - brown_rect_height - 30
 # 핑크색 사각형 이동 관련 변수
 moving = False
 moving_index = 0
-move_speed = 14
+move_speed = 10 
 wait_timer = 0
 wait_duration = 20
 
@@ -328,20 +330,56 @@ ranged_characters = [
 bullets = []
 bullet_fired = False
 
+paladin_skill_turn = 0    # 성기사 피해감소 남은 턴
+hacker_skill_turn = 0     # 해커 피해증가 남은 턴
+assassin_buff_turn = 0      # 암살자 버프 남은 턴
+assassin_buff_percent = 0   # 암살자 버프 수치(%) (예: 0.15면 15%)
+selected_skill_idx = None  # 선택된 스킬 인덱스(0~3), None이면 선택 안 함
+skill_ready = True         # 한 턴에 하나만 발동 가능
+
+last_damage = None         # 직전 공격 피해량
+last_damage_time = 0       # 피해 표시 시작 시간(초 단위)
+
+black_knight_skill_turn = 0   # 흑기사 버프 남은 턴
+black_knight_atk_buff = 0     # 흑기사 공격력 증가치
+
+nine_tail_buff_turn = 0        # 구미호 버프 남은 턴
+nine_tail_atk_buff = 0.6       # 아군이 주는 피해 60% 증가
+nine_tail_dmg_taken_buff = 0.4 # 아군이 받는 피해 40% 증가
+
+swordmaster_skill_count = 0
 # 메인 게임 루프
 running = True
 while running:
+    # --- 이벤트 처리(while running 내부) ---
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
             running = False
         elif event.type == pygame.MOUSEBUTTONDOWN:
             mouse_x, mouse_y = event.pos
+            # START 버튼 클릭
             if (brown_rect_x <= mouse_x <= brown_rect_x + brown_rect_width and
                 brown_rect_y <= mouse_y <= brown_rect_y + brown_rect_height):
                 if not moving:
                     moving = True
                     moving_index = 0
-                    rect_moving_back = False
+                    rect_moving_back = [False for _ in range(4)]
+            # 초록색 원 클릭(스킬 선택) - 공격 시작 전(즉, moving이 False일 때)만 가능
+            if not moving and skill_ready:
+                for i in range(4):
+                    green_circle_x = green_left_margin + i * (green_rect_width + green_horizontal_gap) + green_rect_width // 2
+                    green_circle_y = green_rect_y + green_rect_height // 2
+                    circle_rect = pygame.Rect(
+                        green_circle_x - green_rect_width // 2,
+                        green_circle_y - green_rect_height // 2,
+                        green_rect_width, green_rect_height
+                    )
+                    if circle_rect.collidepoint(mouse_x, mouse_y):
+                        if selected_skill_idx == i:
+                            selected_skill_idx = None
+                        else:
+                            selected_skill_idx = i
+                        break
 
     screen.fill((128, 128, 128))  # 회색 배경
 
@@ -354,6 +392,13 @@ while running:
     # 체력바 길이를 보스 체력의 백분율로 계산 (최대 체력: 2000)
     bar_width = int(bar_width_max * boss_hp / 2000)
     pygame.draw.rect(screen, bar_color, (bar_x, bar_y, bar_width, bar_height))
+
+    # ★ 보스 체력 백분율(올림) 표시
+    boss_hp_percent = math.ceil(boss_hp / 2000 * 100)
+    percent_font = pygame.font.SysFont("malgungothic", 32)
+    percent_text = percent_font.render(f"{boss_hp_percent}%", True, (0, 0, 0))
+    percent_rect = percent_text.get_rect(center=(bar_x + bar_width_max // 2, bar_y - 24))
+    screen.blit(percent_text, percent_rect)
 
     # 분홍색 사각형 및 이미지 그리기 (선택한 캐릭터 이미지로 표시)
     for idx, pos in enumerate(rect_positions):
@@ -370,6 +415,14 @@ while running:
         green_circle_x = green_left_margin + i * (green_rect_width + green_horizontal_gap) + green_rect_width // 2
         green_circle_y = green_rect_y + green_rect_height // 2
         pygame.draw.circle(screen, green_rect_color, (green_circle_x, green_circle_y), green_rect_width // 2)
+        # 번호 표시
+        num_font = pygame.font.SysFont("malgungothic", 40)
+        num_text = num_font.render(str(i+1), True, (255, 255, 255))
+        num_rect = num_text.get_rect(center=(green_circle_x, green_circle_y))
+        screen.blit(num_text, num_rect)
+        # 선택된 스킬이면 테두리 강조
+        if selected_skill_idx == i:
+            pygame.draw.circle(screen, (255, 215, 0), (green_circle_x, green_circle_y), green_rect_width // 2 + 6, 5)
 
     # 갈색 버튼 그리기 (오른쪽 아래)
     pygame.draw.rect(screen, brown_rect_color, (brown_rect_x, brown_rect_y, brown_rect_width, brown_rect_height))
@@ -429,9 +482,45 @@ while running:
             border_radius=6
         )
 
+    # --- 버프 상태 표시 (왼쪽 아래) ---
+    buff_font = pygame.font.SysFont("malgungothic", 32)
+    buff_y = SCREEN_HEIGHT - 60
+    buff_x = 40
+    buffs = []
+    if 'paladin_skill_turn' in globals() and paladin_skill_turn > 0:
+        buffs.append(f"피해감소(성기사): {paladin_skill_turn}턴")
+    if 'hacker_skill_turn' in globals() and hacker_skill_turn > 0:
+        buffs.append(f"피해증가(해커): {hacker_skill_turn}턴")
+    if assassin_buff_turn > 0:
+        percent = int(assassin_buff_percent * 100)
+        buffs.append(f"피해증가(암살자): {percent}% {assassin_buff_turn}턴")
+    if black_knight_skill_turn > 0:
+        buffs.append(f"공격력+19(흑기사): {black_knight_skill_turn}턴")
+    if nine_tail_buff_turn > 0:
+        buffs.append(f"피해증가/피해받음(구미호): {nine_tail_buff_turn}턴")
+    if 'wizard_buff_turn' in globals() and wizard_buff_turn > 0:
+        buffs.append(f"피해증가(마법사): {wizard_buff_turn}턴")
+    if not buffs:
+        buffs.append("버프 없음")
+    for i, text in enumerate(buffs):
+        buff_text = buff_font.render(text, True, (0, 80, 200))
+        screen.blit(buff_text, (buff_x, buff_y + i * 32))
+
     # --- 투사체 그리기 (while running 루프 내, 화면 그리기 코드 중간에 추가) ---
     for bullet in bullets:
         screen.blit(bullet["img"], (bullet["x"], bullet["y"]))
+
+    # 오른쪽에 직전 공격 피해 표시
+    if last_damage is not None:
+        # 한 캐릭터 공격이 끝난 직후 1초 동안만 표시 (공격 중 여부와 무관)
+        if (time.time() - last_damage_time) < 1:
+            dmg_font = pygame.font.SysFont("malgungothic", 40)
+            dmg_text = dmg_font.render(f"피해: {last_damage}", True, (255, 0, 0))
+            dmg_rect = dmg_text.get_rect(center=(SCREEN_WIDTH - 180, 180))
+            screen.blit(dmg_text, dmg_rect)
+        # 1초가 지나면 표시 제거
+        elif (time.time() - last_damage_time) >= 1:
+            last_damage = None
 
     pygame.display.update()
 
@@ -445,98 +534,237 @@ while running:
         acting_idx = action_order[moving_index]
         acting_name = selected_characters[acting_idx]
 
-        if acting_name in ranged_characters:
-            # 원거리 캐릭터는 잠깐 기다렸다가 투사체 발사
-            if wait_timer < 15:  # 15프레임(0.25초 정도) 대기
-                wait_timer += 1
-            elif not bullet_fired:
-                bullet_img, bw, bh = load_scaled_image(
-                    rf"C:\Users\USER\Desktop\새 폴더\{acting_name} a.png", rect_width, rect_height
-                )
-                start_x = rect_positions[acting_idx][0] + rect_width // 2 - bw // 2
-                start_y = rect_positions[acting_idx][1] + rect_height // 2 - bh // 2
-                target_x = blue_rect_x + blue_rect_width // 2 - bw // 2
-                target_y = start_y
-                bullets.append({
-                    "img": bullet_img,
-                    "x": start_x,
-                    "y": start_y,
-                    "tx": target_x,
-                    "ty": target_y,
-                    "speed": 12,
-                    "done": False,
-                    "idx": acting_idx
-                })
-                bullet_fired = True
+        # 1. 스킬 발동 분기
+        if selected_skill_idx == acting_idx and skill_ready:
+            # --- 성기사 스킬: 3턴간 아군 피해 30% 감소 ---
+            if acting_name == "paladin":
+                # 성기사 버프 턴을 항상 3으로 갱신
+                paladin_skill_turn = 3
 
-            # 투사체 이동 및 충돌 판정
-            for bullet in bullets:
-                if bullet["idx"] == acting_idx and not bullet["done"]:
-                    dx = bullet["tx"] - bullet["x"]
-                    dy = bullet["ty"] - bullet["y"]
-                    dist = (dx**2 + dy**2) ** 0.5
-                    bullet_rect = pygame.Rect(bullet["x"], bullet["y"], bw, bh)
-                    boss_rect = pygame.Rect(blue_rect_x, blue_rect_y, blue_rect_width, blue_rect_height)
-                    if bullet_rect.colliderect(boss_rect) or dist < bullet["speed"]:
-                        bullet["x"] = bullet["tx"]
-                        bullet["y"] = bullet["ty"]
-                        bullet["done"] = True
-                        damage = stats[acting_name]["atk"] * 5
-                        boss_hp = max(0, boss_hp - damage)
-                        wait_timer = wait_duration
-                    else:
-                        bullet["x"] += bullet["speed"] * dx / dist
-                        bullet["y"] += bullet["speed"] * dy / dist
-            # 투사체가 도착하면 다음 캐릭터로
-            if any(b["idx"] == acting_idx and b["done"] for b in bullets):
-                bullets[:] = [b for b in bullets if not (b["idx"] == acting_idx and b["done"])]
-                bullet_fired = False
-                moving_index += 1
-                rect_moving_back = False
-                wait_timer = 0  # 다음 캐릭터가 바로 행동하도록
+            # --- 해커 스킬: 3턴간 아군 피해 30% 증가 ---
+            elif acting_name == "hacker":
+                # 해커 버프 턴을 항상 3으로 갱신
+                hacker_skill_turn = 3
 
+            # --- 암살자 스킬: 3턴간 아군 피해 10~40% 중 랜덤 증가 ---
+            elif acting_name == "assassin":
+                # 암살자 버프 턴을 항상 3으로 갱신
+                assassin_buff_turn = 3
+                assassin_buff_percent = random.choice([0.10, 0.15, 0.20, 0.30, 0.35, 0.40])
+
+            # --- 흑기사 스킬: 체력 3000 초과일 때만 4턴간 공격력 +19, 체력 3000 소모, 일반 공격 시 체력 250 회복 ---
+            elif acting_name == "black knight":
+                idx = acting_idx
+                if char_hps[idx] > 3000:
+                    black_knight_skill_turn = 4  # 항상 4로 갱신
+                    black_knight_atk_buff = 19
+                    char_hps[idx] = max(0, char_hps[idx] - 3000)
+                # 체력이 3000 이하라도 아래 코드가 항상 실행되어야 함!
+            # --- 구미호 스킬: 3턴간 아군이 주는 피해 60% 증가, 받는 피해 40% 증가 ---
+            elif acting_name == "nine tail fox":
+                nine_tail_buff_turn = 3  # 항상 3으로 갱신
+            # --- 마법사 스킬: 보스에게 공격력의 30배 피해, 3턴간 아군 피해 20% 증가 ---
+            elif acting_name == "wizard":
+                damage = stats[acting_name]["atk"] * 30
+                total_buff = 1.0
+                if hacker_skill_turn > 0:
+                    total_buff += 0.3
+                if assassin_buff_turn > 0:
+                    total_buff += assassin_buff_percent
+                if nine_tail_buff_turn > 0:
+                    total_buff += nine_tail_atk_buff
+                damage = int(damage * total_buff)
+                boss_hp = max(0, boss_hp - damage)
+                last_damage = damage
+                last_damage_time = time.time()
+                wizard_buff_turn = 3  # 항상 3으로 갱신
+                if 'wizard_atk_buff' not in globals():
+                    wizard_atk_buff = 0.2
+            # --- 의사 스킬: 현재 체력이 가장 낮은 아군 1명을 2000만큼 회복 ---
+            elif acting_name == "doctor":
+                min_hp = min(char_hps)
+                min_idx = char_hps.index(min_hp)
+                max_hp = stats[selected_characters[min_idx]]["hp"] * 1000
+                char_hps[min_idx] = min(char_hps[min_idx] + 2000, max_hp)
+
+            # --- 스킬 분기 마지막에 아래 코드로 통일 ---
+            skill_ready = False
+            selected_skill_idx = None
+            moving_index += 1
+            rect_moving_back[acting_idx] = False
+            wait_timer = 0
+            bullet_fired = False
+
+            # --- 턴 종료 체크 ---
+            if moving_index == 4:
+                moving = False
+                turn += 1
+                bullets.clear()
+                skill_ready = True
+                selected_skill_idx = None
+                if paladin_skill_turn > 0:
+                    paladin_skill_turn -= 1
+                if hacker_skill_turn > 0:
+                    hacker_skill_turn -= 1
+                if assassin_buff_turn > 0:
+                    assassin_buff_turn -= 1
+                    if assassin_buff_turn == 0:
+                        assassin_buff_percent = 0
+                if black_knight_skill_turn > 0:
+                    black_knight_skill_turn -= 1
+                    if black_knight_skill_turn == 0:
+                        black_knight_atk_buff = 0
+                if nine_tail_buff_turn > 0:
+                    nine_tail_buff_turn -= 1
+                if 'wizard_buff_turn' in globals() and wizard_buff_turn > 0:
+                    wizard_buff_turn -= 1
+                continue
+        # 2. 일반 공격 및 이동
         else:
-            # 근접 캐릭터는 기존대로 이동/공격
-            cur_x, cur_y = rect_positions[acting_idx]
-            if not rect_moving_back:
-                target_x, target_y = rect_target_positions[acting_idx]
-            else:
-                target_x, target_y = rect_original_positions[acting_idx]
+            if acting_name in ranged_characters:
+                # 원거리 캐릭터는 잠깐 기다렸다가 투사체 발사
+                if wait_timer < 15:
+                    wait_timer += 1
+                elif not bullet_fired:
+                    bullet_img, bw, bh = load_scaled_image(
+                        rf"C:\Users\USER\Desktop\새 폴더\{acting_name} a.png", rect_width, rect_height
+                    )
+                    start_x = rect_positions[acting_idx][0] + rect_width // 2 - bw // 2
+                    start_y = rect_positions[acting_idx][1] + rect_height // 2 - bh // 2
+                    target_x = blue_rect_x + blue_rect_width // 2 - bw // 2
+                    target_y = start_y
+                    bullets.append({
+                        "img": bullet_img,
+                        "x": start_x,
+                        "y": start_y,
+                        "tx": target_x,
+                        "ty": target_y,
+                        "speed": 12,
+                        "done": False,
+                        "idx": acting_idx
+                    })
+                    bullet_fired = True
 
-            dx = target_x - cur_x
-            dy = target_y - cur_y
-            if not rect_moving_back:
-                dy = 0
-                target_y = cur_y  # y좌표 고정
-
-            dist = (dx**2 + dy**2) ** 0.5
-
-            if dist < move_speed:
-                rect_positions[acting_idx][0] = target_x
-                rect_positions[acting_idx][1] = target_y
-                if not rect_moving_back:
-                    if wait_timer == 0:
-                        damage = stats[acting_name]["atk"] * 5
-                        boss_hp = max(0, boss_hp - damage)
-                        wait_timer = wait_duration
-                        bullet_fired = False  # ★ 추가: 혹시 남아있을 수 있으니 명확히
-                    else:
-                        wait_timer -= 1
-                        if wait_timer == 0:
-                            rect_moving_back = True
-                else:
+                # 투사체 이동 및 충돌 판정
+                for bullet in bullets:
+                    if bullet["idx"] == acting_idx and not bullet["done"]:
+                        dx = bullet["tx"] - bullet["x"]
+                        dy = bullet["ty"] - bullet["y"]
+                        dist = (dx**2 + dy**2) ** 0.5
+                        bullet_rect = pygame.Rect(bullet["x"], bullet["y"], bw, bh)
+                        boss_rect = pygame.Rect(blue_rect_x, blue_rect_y, blue_rect_width, blue_rect_height)
+                        if bullet_rect.colliderect(boss_rect) or dist < bullet["speed"]:
+                            bullet["x"] = bullet["tx"]
+                            bullet["y"] = bullet["ty"]
+                            bullet["done"] = True
+                            damage = stats[acting_name]["atk"] * 5
+                            total_buff = 1.0
+                            if hacker_skill_turn > 0:
+                                total_buff += 0.3
+                            if assassin_buff_turn > 0:
+                                total_buff += assassin_buff_percent
+                            if nine_tail_buff_turn > 0:
+                                total_buff += nine_tail_atk_buff
+                            damage = int(damage * total_buff)
+                            boss_hp = max(0, boss_hp - damage)
+                            last_damage = damage
+                            last_damage_time = time.time()
+                            wait_timer = wait_duration
+                        else:
+                            bullet["x"] += bullet["speed"] * dx / dist
+                            bullet["y"] += bullet["speed"] * dy / dist
+                # 투사체가 도착하면 다음 캐릭터로
+                if any(b["idx"] == acting_idx and b["done"] for b in bullets):
+                    bullets[:] = [b for b in bullets if not (b["idx"] == acting_idx and b["done"])]
+                    bullet_fired = False
                     moving_index += 1
-                    rect_moving_back = False
-                    bullet_fired = False  # ★ 추가
-            else:
-                if wait_timer == 0:
-                    rect_positions[acting_idx][0] += move_speed * dx / dist
-                    rect_positions[acting_idx][1] += move_speed * dy / dist
+                    rect_moving_back[acting_idx] = False
+                    wait_timer = 0
+                    last_damage_time = time.time()
 
-        # 모든 사각형 이동 완료 시 턴 증가
+            else:
+                # 근접 캐릭터는 기존대로 이동/공격
+                cur_x, cur_y = rect_positions[acting_idx]
+                if not rect_moving_back[acting_idx]:
+                    target_x, target_y = rect_target_positions[acting_idx]
+                else:
+                    target_x, target_y = rect_original_positions[acting_idx]
+
+                dx = target_x - cur_x
+                dy = target_y - cur_y
+                if not rect_moving_back[acting_idx]:
+                    dy = 0
+                    target_y = cur_y  # y좌표 고정
+
+                dist = (dx**2 + dy**2) ** 0.5
+
+                if dist < move_speed:
+                    rect_positions[acting_idx][0] = target_x
+                    rect_positions[acting_idx][1] = target_y
+                    if not rect_moving_back[acting_idx]:
+                        if wait_timer == 0:
+                            extra_atk = 0
+                            if black_knight_skill_turn > 0 and acting_name == "black knight":
+                                extra_atk = black_knight_atk_buff
+                            damage = (stats[acting_name]["atk"] + extra_atk) * 5
+                            total_buff = 1.0
+                            if hacker_skill_turn > 0:
+                                total_buff += 0.3
+                            if assassin_buff_turn > 0:
+                                total_buff += assassin_buff_percent
+                            if nine_tail_buff_turn > 0:
+                                total_buff += nine_tail_atk_buff
+                            if 'wizard_buff_turn' in globals() and wizard_buff_turn > 0:
+                                total_buff += 0.2
+                            damage = int(damage * total_buff)
+                            boss_hp = max(0, boss_hp - damage)
+                            if black_knight_skill_turn > 0 and acting_name == "black knight":
+                                idx = acting_idx
+                                max_hp = stats[acting_name]["hp"] * 1000
+                                char_hps[idx] = min(char_hps[idx] + 250, max_hp)
+                            last_damage = damage
+                            last_damage_time = time.time()
+                            wait_timer = wait_duration
+                            bullet_fired = False
+                        else:
+                            wait_timer -= 1
+                            if wait_timer == 0:
+                                rect_moving_back[acting_idx] = True
+                    else:
+                        moving_index += 1
+                        rect_moving_back[acting_idx] = False
+                        bullet_fired = False
+                        last_damage_time = time.time()
+                else:
+                    if wait_timer == 0:
+                        rect_positions[acting_idx][0] += move_speed * dx / dist
+                        rect_positions[acting_idx][1] += move_speed * dy / dist
+
+        # --- 턴 종료 체크 ---
         if moving_index == 4:
             moving = False
             turn += 1
-            bullets.clear()  # 다음 턴을 위해 투사체 초기화
+            bullets.clear()
+            skill_ready = True
+            selected_skill_idx = None
+            if paladin_skill_turn > 0:
+                paladin_skill_turn -= 1
+            if hacker_skill_turn > 0:
+                hacker_skill_turn -= 1
+            if assassin_buff_turn > 0:
+                assassin_buff_turn -= 1
+                if assassin_buff_turn == 0:
+                    assassin_buff_percent = 0
+            if black_knight_skill_turn > 0:
+                black_knight_skill_turn -= 1
+                if black_knight_skill_turn == 0:
+                    black_knight_atk_buff = 0
+            if nine_tail_buff_turn > 0:
+                nine_tail_buff_turn -= 1
+            if 'wizard_buff_turn' in globals() and wizard_buff_turn > 0:
+                wizard_buff_turn -= 1
+            continue  # ← 반드시 루프를 빠져나가도록!
 
-    clock.tick(60)
+    clock.tick(60) 
+
+pygame.quit()
