@@ -20,7 +20,7 @@ rect_color = (255, 105, 180)
 left_margin, top_margin = 50, 80
 
 # 보스(파란색 사각형) 설정
-blue_rect_width, blue_rect_height = 220, 600  # 세로 크기를 600으로 늘림
+blue_rect_width, blue_rect_height = 420, 800  # 크기를 크게 조정 (예시: 가로 420, 세로 800)
 blue_rect_color = (0, 102, 255)
 blue_rect_right_margin = 50
 blue_rect_x = SCREEN_WIDTH - blue_rect_width - blue_rect_right_margin
@@ -44,7 +44,7 @@ brown_rect_y = SCREEN_HEIGHT - brown_rect_height - 30
 # 핑크색 사각형 이동 관련 변수
 moving = False
 moving_index = 0
-move_speed = 10 
+move_speed = 10  # 원래대로 복구
 wait_timer = 0
 wait_duration = 20
 
@@ -63,8 +63,9 @@ for i in range(4):
     rect_positions.append([x, base_y])
 
 rect_original_positions = [pos[:] for pos in rect_positions]
+# 캐릭터 이동 목표 위치(더 더 적게 이동)
 rect_target_positions = [
-    [blue_rect_x - rect_width + 40, rect_positions[i][1]]
+    [blue_rect_x - 40, rect_positions[i][1]]  # 기존 -20 → -40 (보스 사각형에 거의 닿기 직전까지)
     for i in range(4)
 ]
 
@@ -324,6 +325,9 @@ for char_name in selected_characters:
 char_hps = [stats[name]["hp"] * 1000 for name in selected_characters]
 
 # --- while running 위쪽에 추가 ---
+next_char_wait_timer = 0
+next_char_wait_duration = 18  # 프레임 단위(0.3초 정도, 원하는 만큼 조절)
+
 ranged_characters = [
     "hacker", "sniper", "wizard", "saintess", "nine tail fox", "acher", "alchemist"
 ]
@@ -348,9 +352,30 @@ nine_tail_atk_buff = 0.6       # 아군이 주는 피해 60% 증가
 nine_tail_dmg_taken_buff = 0.4 # 아군이 받는 피해 40% 증가
 
 swordmaster_skill_count = 0
+
+# --- 전투 단계 변수 추가 ---
+battle_stage = 1  # 1~4까지, 1이 첫 전투
+
+# --- 보스 이미지 미리 로드 ---
+boss_img_naberius, boss_img_w, boss_img_h = load_scaled_image(
+    r"C:\Users\USER\Desktop\새 폴더\naberius.png", blue_rect_width, blue_rect_height
+)
+
+# --- 보스 피격 애니메이션 변수 추가 ---
+boss_hit_anim = False
+boss_hit_anim_timer = 0
+boss_anim_offset = 0
+
 # 메인 게임 루프
 running = True
 while running:
+    # --- 캐릭터 행동 전환 대기 ---
+    if next_char_wait_timer > 0:
+        next_char_wait_timer -= 1
+        pygame.display.update()
+        clock.tick(60)
+        continue
+
     # --- 이벤트 처리(while running 내부) ---
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
@@ -383,21 +408,20 @@ while running:
 
     screen.fill((128, 128, 128))  # 회색 배경
 
-    # 보스 체력 바
+    # --- 보스 체력 바 ---
     bar_width_max = 600
     bar_height = 40
     bar_color = (255, 0, 0)
     bar_x = (SCREEN_WIDTH - bar_width_max) // 2
     bar_y = 50
-    # 체력바 길이를 보스 체력의 백분율로 계산 (최대 체력: 2000)
     bar_width = int(bar_width_max * boss_hp / 2000)
     pygame.draw.rect(screen, bar_color, (bar_x, bar_y, bar_width, bar_height))
 
-    # ★ 보스 체력 백분율(올림) 표시
+    # ★ 보스 체력 백분율(올림) 표시 (체력바 안에 중앙에 표시)
     boss_hp_percent = math.ceil(boss_hp / 2000 * 100)
     percent_font = pygame.font.SysFont("malgungothic", 32)
-    percent_text = percent_font.render(f"{boss_hp_percent}%", True, (0, 0, 0))
-    percent_rect = percent_text.get_rect(center=(bar_x + bar_width_max // 2, bar_y - 24))
+    percent_text = percent_font.render(f"{boss_hp_percent}%", True, (255, 255, 255))
+    percent_rect = percent_text.get_rect(center=(bar_x + bar_width_max // 2, bar_y + bar_height // 2))
     screen.blit(percent_text, percent_rect)
 
     # 분홍색 사각형 및 이미지 그리기 (선택한 캐릭터 이미지로 표시)
@@ -433,8 +457,24 @@ while running:
     text_rect = start_text.get_rect(center=(brown_rect_x + brown_rect_width // 2, brown_rect_y + brown_rect_height // 2))
     screen.blit(start_text, text_rect)
 
-    # 파란색 사각형 그리기 (보스)
-    pygame.draw.rect(screen, blue_rect_color, (blue_rect_x, blue_rect_y, blue_rect_width, blue_rect_height))
+    # --- 파란색 사각형 대신 보스 이미지 표시 ---
+    boss_draw_x = blue_rect_x
+    if boss_hit_anim:
+        boss_anim_offset = 18  # 피격 시 오른쪽으로 밀림(픽셀)
+        boss_draw_x += boss_anim_offset
+    else:
+        boss_anim_offset = 0
+
+    if battle_stage == 1:
+        img_x = boss_draw_x + (blue_rect_width - boss_img_w) // 2
+        img_y = blue_rect_y + (blue_rect_height - boss_img_h) // 2
+        screen.blit(boss_img_naberius, (img_x, img_y))
+        boss_name_font = pygame.font.SysFont("malgungothic", 24)
+        boss_name_text = boss_name_font.render("지옥의 후작 나베리우스", True, (0, 0, 0))
+        boss_name_rect = boss_name_text.get_rect(center=(bar_x + bar_width_max // 2, bar_y - 18))
+        screen.blit(boss_name_text, boss_name_rect)
+    else:
+        pygame.draw.rect(screen, blue_rect_color, (boss_draw_x, blue_rect_y, blue_rect_width, blue_rect_height))
 
     # 화면 왼쪽 위에 턴 값과 'turn' 출력
     turn_text = font.render(f"{turn} turn", True, (0, 0, 0))
@@ -524,6 +564,12 @@ while running:
 
     pygame.display.update()
 
+    # --- 보스 피격 애니메이션 처리 ---
+    if boss_hit_anim:
+        boss_hit_anim_timer -= 1
+        if boss_hit_anim_timer <= 0:
+            boss_hit_anim = False
+
     # 핑크색 사각형 이동 처리 (수평 이동만)
     if moving and moving_index < 4:
         # 행동 순서(속도 순) 인덱스
@@ -586,6 +632,12 @@ while running:
                 min_idx = char_hps.index(min_hp)
                 max_hp = stats[selected_characters[min_idx]]["hp"] * 1000
                 char_hps[min_idx] = min(char_hps[min_idx] + 2000, max_hp)
+            # --- 성녀 스킬: 아군 전체 회복 (공격력의 50배) ---
+            elif acting_name == "saintess":
+                heal = stats[acting_name]["atk"] * 50
+                for i in range(len(char_hps)):
+                    max_hp = stats[selected_characters[i]]["hp"] * 1000
+                    char_hps[i] = min(char_hps[i] + heal, max_hp)
 
             # --- 스킬 분기 마지막에 아래 코드로 통일 ---
             skill_ready = False
@@ -594,6 +646,7 @@ while running:
             rect_moving_back[acting_idx] = False
             wait_timer = 0
             bullet_fired = False
+            next_char_wait_timer = next_char_wait_duration  # ★ 다음 캐릭터로 넘어가기 전에 대기 타이머 설정
 
             # --- 턴 종료 체크 ---
             if moving_index == 4:
@@ -629,9 +682,12 @@ while running:
                     bullet_img, bw, bh = load_scaled_image(
                         rf"C:\Users\USER\Desktop\새 폴더\{acting_name} a.png", rect_width, rect_height
                     )
+                    # 이후 bullet_img, bw, bh 사용
                     start_x = rect_positions[acting_idx][0] + rect_width // 2 - bw // 2
                     start_y = rect_positions[acting_idx][1] + rect_height // 2 - bh // 2
-                    target_x = blue_rect_x + blue_rect_width // 2 - bw // 2
+                    # target_x = blue_rect_x + blue_rect_width // 2 - bw // 2  # 기존 중앙
+                    # 투사체 목표 위치(더 더 적게 이동)
+                    target_x = blue_rect_x + blue_rect_width // 2 + blue_rect_width // 36 - bw // 2  # 기존 //24 → //36로 변경
                     target_y = start_y
                     bullets.append({
                         "img": bullet_img,
@@ -639,7 +695,7 @@ while running:
                         "y": start_y,
                         "tx": target_x,
                         "ty": target_y,
-                        "speed": 12,
+                        "speed": 12,#투사체 속도
                         "done": False,
                         "idx": acting_idx
                     })
@@ -651,12 +707,13 @@ while running:
                         dx = bullet["tx"] - bullet["x"]
                         dy = bullet["ty"] - bullet["y"]
                         dist = (dx**2 + dy**2) ** 0.5
-                        bullet_rect = pygame.Rect(bullet["x"], bullet["y"], bw, bh)
-                        boss_rect = pygame.Rect(blue_rect_x, blue_rect_y, blue_rect_width, blue_rect_height)
-                        if bullet_rect.colliderect(boss_rect) or dist < bullet["speed"]:
+                        if dist < bullet["speed"]:
                             bullet["x"] = bullet["tx"]
                             bullet["y"] = bullet["ty"]
                             bullet["done"] = True
+                            # --- 피격 애니메이션 트리거 ---
+                            boss_hit_anim = True
+                            boss_hit_anim_timer = 8
                             damage = stats[acting_name]["atk"] * 5
                             total_buff = 1.0
                             if hacker_skill_turn > 0:
@@ -670,18 +727,18 @@ while running:
                             last_damage = damage
                             last_damage_time = time.time()
                             wait_timer = wait_duration
+                            # 투사체가 데미지를 입힌 즉시 리스트에서 제거
+                            bullets[:] = [b for b in bullets if not (b["idx"] == acting_idx and b["done"])]
+                            bullet_fired = False
+                            moving_index += 1
+                            rect_moving_back[acting_idx] = False
+                            wait_timer = 0
+                            last_damage_time = time.time()
+                            next_char_wait_timer = next_char_wait_duration
+                            break  # 투사체 처리 후 바로 다음 캐릭터로 넘어감
                         else:
                             bullet["x"] += bullet["speed"] * dx / dist
                             bullet["y"] += bullet["speed"] * dy / dist
-                # 투사체가 도착하면 다음 캐릭터로
-                if any(b["idx"] == acting_idx and b["done"] for b in bullets):
-                    bullets[:] = [b for b in bullets if not (b["idx"] == acting_idx and b["done"])]
-                    bullet_fired = False
-                    moving_index += 1
-                    rect_moving_back[acting_idx] = False
-                    wait_timer = 0
-                    last_damage_time = time.time()
-
             else:
                 # 근접 캐릭터는 기존대로 이동/공격
                 cur_x, cur_y = rect_positions[acting_idx]
@@ -726,6 +783,8 @@ while running:
                             last_damage_time = time.time()
                             wait_timer = wait_duration
                             bullet_fired = False
+                            boss_hit_anim = True
+                            boss_hit_anim_timer = 8
                         else:
                             wait_timer -= 1
                             if wait_timer == 0:
@@ -763,8 +822,19 @@ while running:
                 nine_tail_buff_turn -= 1
             if 'wizard_buff_turn' in globals() and wizard_buff_turn > 0:
                 wizard_buff_turn -= 1
+            # --- 전투 클리어 체크 ---
+            if boss_hp <= 0:
+                if battle_stage < 4:
+                    battle_stage += 1
+                    # 다음 전투로 넘어갈 때 보스 체력/이미지 등 초기화
+                    boss_hp = 2000
+                    turn = 1
+                    # 필요시 다른 보스 이미지/이름/스탯 초기화 추가
+                else:
+                    # 모든 전투 클리어 처리 (예: 게임 종료, 축하 메시지 등)
+                    running = False
             continue  # ← 반드시 루프를 빠져나가도록!
 
-    clock.tick(60) 
+    clock.tick(60)  # ★ 반드시 루프 마지막에 위치!
 
 pygame.quit()
