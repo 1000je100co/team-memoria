@@ -53,7 +53,7 @@ rect_positions = []
 z_offset = 80
 base_x_offset = 100
 base_y_offset = 60
-vertical_gap_small = -40
+vertical_gap_small = -60  # ★ 기존 -40에서 -80으로 변경하여 상하 간격만 더 좁게
 for i in range(4):
     base_y = top_margin + 40 + i * (rect_height + vertical_gap_small) + base_y_offset
     if i % 2 == 0:
@@ -388,9 +388,10 @@ while running:
                 if not moving:
                     moving = True
                     moving_index = 0
-                    rect_moving_back = [False for _ in range(4)]
+                    rect_moving_back = [False for _ in range(4)]  # ★ 게임 시작 시 복귀 상태 초기화!
             # 초록색 원 클릭(스킬 선택) - 공격 시작 전(즉, moving이 False일 때)만 가능
             if not moving and skill_ready:
+                print(moving and skill_ready)
                 for i in range(4):
                     green_circle_x = green_left_margin + i * (green_rect_width + green_horizontal_gap) + green_rect_width // 2
                     green_circle_y = green_rect_y + green_rect_height // 2
@@ -711,7 +712,7 @@ while running:
                             bullet["x"] = bullet["tx"]
                             bullet["y"] = bullet["ty"]
                             bullet["done"] = True
-                            # --- 피격 애니메이션 트리거 ---
+                            # 데미지 처리
                             boss_hit_anim = True
                             boss_hit_anim_timer = 8
                             damage = stats[acting_name]["atk"] * 5
@@ -726,16 +727,15 @@ while running:
                             boss_hp = max(0, boss_hp - damage)
                             last_damage = damage
                             last_damage_time = time.time()
-                            wait_timer = wait_duration
-                            # 투사체가 데미지를 입힌 즉시 리스트에서 제거
+                            # 투사체 즉시 제거 및 행동 전환
                             bullets[:] = [b for b in bullets if not (b["idx"] == acting_idx and b["done"])]
                             bullet_fired = False
                             moving_index += 1
                             rect_moving_back[acting_idx] = False
-                            wait_timer = 0
                             last_damage_time = time.time()
                             next_char_wait_timer = next_char_wait_duration
-                            break  # 투사체 처리 후 바로 다음 캐릭터로 넘어감
+                            wait_timer = 0  # ★ 추가: 다음 캐릭터가 바로 행동할 수 있도록
+                            break
                         else:
                             bullet["x"] += bullet["speed"] * dx / dist
                             bullet["y"] += bullet["speed"] * dy / dist
@@ -799,8 +799,8 @@ while running:
                         rect_positions[acting_idx][0] += move_speed * dx / dist
                         rect_positions[acting_idx][1] += move_speed * dy / dist
 
-        # --- 턴 종료 체크 ---
-        if moving_index == 4:
+        # --- 턴 종료 체크 (스킬/공격/이동 분기 모두 끝난 뒤 한 번만) ---
+        if moving_index >= 4:
             moving = False
             turn += 1
             bullets.clear()
@@ -822,19 +822,13 @@ while running:
                 nine_tail_buff_turn -= 1
             if 'wizard_buff_turn' in globals() and wizard_buff_turn > 0:
                 wizard_buff_turn -= 1
-            # --- 전투 클리어 체크 ---
             if boss_hp <= 0:
                 if battle_stage < 4:
                     battle_stage += 1
-                    # 다음 전투로 넘어갈 때 보스 체력/이미지 등 초기화
                     boss_hp = 2000
                     turn = 1
-                    # 필요시 다른 보스 이미지/이름/스탯 초기화 추가
                 else:
-                    # 모든 전투 클리어 처리 (예: 게임 종료, 축하 메시지 등)
                     running = False
-            continue  # ← 반드시 루프를 빠져나가도록!
-
-    clock.tick(60)  # ★ 반드시 루프 마지막에 위치!
+            continue
 
 pygame.quit()
